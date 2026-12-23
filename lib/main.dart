@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -50,43 +51,110 @@ class _ChatScreenState extends State<ChatScreen> {
   final List<Map<String, String>> _messages = [];
   final List<String> _history = [];
 
-  Future<void> sendMessage(String message) async {
-    if (message.trim().isEmpty) return;
+  bool _isSending = false;
 
-    setState(() {
-      _messages.add({"role": "user", "text": message});
-      _history.add(message);
-    });
+  Future<void> wakeBackend(String baseUrl) async {
+    final deadline = DateTime.now().add(
+      const Duration(minutes: 2),
+    );
 
-    try {
-      // ✅ USE YOUR RENDER BACKEND URL
-      final String baseUrl = "https://ai-app-backend-3.onrender.com";
-      final url = Uri.parse('$baseUrl/ai/ai/chat');
+    while (DateTime.now().isBefore(deadline)) {
+      try {
+        final response = await http.get(
+          Uri.parse('$baseUrl/openapi.json'),
+        ).timeout(const Duration(seconds: 10));
 
-      final response = await http.post(
-        url,
-        headers: {"Content-Type": "application/json"},
-        body: jsonEncode({"prompt": message}),
-      );
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final aiResponse = data['response'] ?? "No response";
-        setState(() {
-          _messages.add({"role": "ai", "text": aiResponse});
-        });
-      } else {
-        setState(() {
-          _messages.add({"role": "ai", "text": "Error: ${response.statusCode}"});
-        });
+        if (response.statusCode == 200) {
+          final data = jsonDecode(response.body);
+          if (data is Map && data.containsKey('openapi')) {
+            return;
+          }
+        }
+      } catch (_) {
+        // Render may still be starting.
       }
-    } catch (e) {
-      setState(() {
-        _messages.add({"role": "ai", "text": "Exception: $e"});
-      });
+
+      await Future.delayed(const Duration(seconds: 3));
     }
 
+    throw TimeoutException('Backend did not become ready.');
+  }
+
+  Future<void> sendMessage(String message) async {
+    final prompt = message.trim();
+    if (prompt.isEmpty || _isSending) return;
+
+    final pending = <String, String>{
+      "role": "ai",
+      "text": "Connecting to the AI server...",
+    };
+
+    setState(() {
+      _isSending = true;
+      _messages.add({"role": "user", "text": prompt});
+      _history.add(prompt);
+      _messages.add(pending);
+    });
     _controller.clear();
+
+    String answer;
+
+    try {
+      const baseUrl = "https://ai-app-backend-3.onrender.com";
+
+      await wakeBackend(baseUrl);
+
+      if (!mounted) return;
+
+      setState(() {
+        pending["text"] = "Generating answer...";
+      });
+
+      final response = await http.post(
+        Uri.parse('$baseUrl/ai/ai/chat'),
+        headers: {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+        },
+        body: jsonEncode({"prompt": prompt}),
+      ).timeout(const Duration(seconds: 90));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(utf8.decode(response.bodyBytes));
+        if (data is Map &&
+            data['response'] is String &&
+            (data['response'] as String).trim().isNotEmpty) {
+          answer = data['response'] as String;
+        } else {
+          answer = "The AI returned an empty response. Please try again.";
+        }
+      } else if (response.statusCode == 429) {
+        answer = "AI usage limit reached. Please try again later.";
+      } else if (response.statusCode == 502 ||
+          response.statusCode == 503) {
+        answer = "AI service temporarily unavailable. Please try again.";
+      } else {
+        answer = "Backend error: ${response.statusCode}. Please try again.";
+      }
+    } on TimeoutException {
+      answer = "The server is taking too long. Please try again in a moment.";
+    } on http.ClientException {
+      answer = "Connection failed. Please check your internet and try again.";
+    } catch (_) {
+      answer = "Unable to get an AI response. Please try again.";
+    }
+
+    if (!mounted) return;
+    setState(() {
+      pending["text"] = answer;
+      _isSending = false;
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
   }
 
   void copyToClipboard(String text) {
@@ -264,7 +332,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   backgroundColor: Colors.blueAccent,
                   child: IconButton(
                     icon: Icon(Icons.send, color: Colors.white),
-                    onPressed: () => sendMessage(_controller.text),
+                    onPressed: _isSending ? null : () => sendMessage(_controller.text),
                   ),
                 ),
               ],

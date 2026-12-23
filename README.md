@@ -22,9 +22,9 @@ An AI-powered mobile coding assistant developed using Flutter, FastAPI and Groq 
 
 ## 📱 Download Android APK
 
-[Download the latest APK](https://github.com/Aishwarya26953/AI_CODING_ASSISTANT_APP/releases/latest)
+[⬇️ Download AI Coding Assistant](https://github.com/Aishwarya26953/AI_CODING_ASSISTANT_APP/releases/latest/download/app-release.apk)
 
-Extract the downloaded ZIP if necessary, install the APK on your Android device and start asking coding questions.
+Install the APK on your Android device and start using the AI Coding Assistant.
 
 ## 🌐 Live Backend
 
